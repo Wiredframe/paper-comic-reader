@@ -1025,6 +1025,33 @@ final class ReaderPageCell: UICollectionViewCell {
         }
     }
 
+    // MARK: Game controller
+
+    /// A controller step, the same as an edge tap here: false when there is nothing left to
+    /// scroll that way, so the controller turns the page.
+    func controllerStep(forward: Bool) -> Bool {
+        guard !images.isEmpty else { return false }
+        readerTookOver()
+        return tapScroll(forward: forward)
+    }
+
+    /// Up or down within a page taller than the screen. Never turns the page.
+    func controllerScroll(down: Bool) -> Bool {
+        guard !images.isEmpty else { return false }
+        readerTookOver()
+        return scrollColumn(forward: down)
+    }
+
+    /// One rung of the fit ladder, like a pinch. Into a spread it zooms the half being read
+    /// (`page`, the reader's current page), since there is no finger to say which.
+    func controllerStepFit(closer: Bool, page: Int) {
+        guard !images.isEmpty else { return }
+        stopTapScroll()
+        let column = pageIndices.firstIndex(of: page) ?? 0
+        let x = pageIndices.count > 1 ? bounds.width * (column == 0 ? 0.25 : 0.75) : bounds.midX
+        stepFit(closer: closer, atX: x)
+    }
+
     /// Move one rung: `closer` = pinched out (more page, less of it on screen), else pinched in.
     ///
     /// The ladders, tightest first:

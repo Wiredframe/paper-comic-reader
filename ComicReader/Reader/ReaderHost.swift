@@ -26,6 +26,9 @@ protocol ReaderControlling: UIViewController {
     /// VoiceOver's page step (swipe up / down on the page): one page or spread on, at once and
     /// without the turn animation, so the counter is already right when VoiceOver reads it out.
     func accessibilityStep(forward: Bool)
+    /// A game controller's page command (step, turn, scroll, zoom); see ReaderGamepad. The rest
+    /// of the controller's buttons (chrome, bookmark, close) are handled by the container.
+    func perform(_ command: ReaderGamepadCommand)
 }
 
 /// The live reader, for the one thing that can't wait for the next SwiftUI update: a VoiceOver
@@ -54,6 +57,9 @@ struct ReaderHost: UIViewControllerRepresentable {
     var onToggleChrome: () -> Void
     var onReachedEnd: () -> Void
     var onRequestClose: () -> Void
+    /// Game controller buttons that act on the reader screen rather than the page.
+    var onToggleBookmark: () -> Void = {}
+    var onToggleLandscape: () -> Void = {}
     /// Every page the reader reports, as it reports it (before the end-reached call that may
     /// follow), unlike the binding, which SwiftUI hands on later.
     var onPageReported: ((Int) -> Void)? = nil
@@ -69,6 +75,8 @@ struct ReaderHost: UIViewControllerRepresentable {
         controller.onToggleChrome = onToggleChrome
         controller.onReachedEnd = onReachedEnd
         controller.onDismissRequest = onRequestClose
+        controller.onToggleBookmark = onToggleBookmark
+        controller.onToggleLandscape = onToggleLandscape
         context.coordinator.controller = controller
         handle?.controller = controller
         context.coordinator.lastPaperVersion = paperVersion

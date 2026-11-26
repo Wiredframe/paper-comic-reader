@@ -195,6 +195,8 @@ struct ReaderView: View {
                            onToggleChrome: toggleChrome,
                            onReachedEnd: markRead,
                            onRequestClose: close,
+                           onToggleBookmark: toggleBookmark,
+                           onToggleLandscape: toggleLandscapeHold,
                            onPageReported: progressGate.reached,
                            handle: readerHandle)
                     .ignoresSafeArea()

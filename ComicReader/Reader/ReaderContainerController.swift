@@ -13,6 +13,7 @@
 //  the incoming reader is already laid out at the new size underneath and fades in.
 //
 
+import GameController
 import UIKit
 
 final class ReaderContainerController: UIViewController, ReaderControlling {
@@ -26,6 +27,11 @@ final class ReaderContainerController: UIViewController, ReaderControlling {
     var onReachedEnd: (() -> Void)?
     var onToggleChrome: (() -> Void)?
     var onDismissRequest: (() -> Void)?
+    var onToggleBookmark: (() -> Void)?
+    var onToggleLandscape: (() -> Void)?
+
+    /// Game controller input, live only while the reader is on screen (see viewDidAppear).
+    private let gamepad = ReaderGamepad()
 
     private var child: ReaderControlling?
     private var childIsLandscape = false
@@ -49,6 +55,17 @@ final class ReaderContainerController: UIViewController, ReaderControlling {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = backgroundUIColor
+        // Controller events go to the Game Controller framework rather than being turned into
+        // touches (what visionOS does by default; harmless elsewhere).
+        let interaction = GCEventInteraction()
+        interaction.handledEventTypes = .gamepad
+        view.addInteraction(interaction)
+        gamepad.onCommand = { [weak self] command in self?.perform(command) }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        gamepad.start()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -64,6 +81,7 @@ final class ReaderContainerController: UIViewController, ReaderControlling {
         // sheet, which doesn't fire the presenter's viewWillDisappear, so this only runs when
         // the reader itself is going away.
         OrientationGate.lockPortrait()
+        gamepad.stop()
     }
 
     override func viewWillLayoutSubviews() {
@@ -131,6 +149,30 @@ final class ReaderContainerController: UIViewController, ReaderControlling {
     func jump(to page: Int) { child?.jump(to: page) }
 
     func accessibilityStep(forward: Bool) { child?.accessibilityStep(forward: forward) }
+
+    /// Every controller command lands here. The page commands go to the reader on screen; the
+    /// rest act on the reader screen, through the same callbacks its buttons use. Nothing goes
+    /// through while a sheet (page grid, story picker) or menu covers the reader, so the page
+    /// can't turn unseen underneath it, nor during a rotation, whose hand-over has no reader
+    /// to give the command to.
+    func perform(_ command: ReaderGamepadCommand) {
+        guard transitionSize == nil, !isCovered else { return }
+        switch command {
+        case .toggleChrome: onToggleChrome?()
+        case .toggleBookmark: onToggleBookmark?()
+        case .toggleLandscape: onToggleLandscape?()
+        case .close: onDismissRequest?()
+        case .step, .turn, .scroll, .zoom: child?.perform(command)
+        }
+    }
+
+    /// Something is presented over the reader: a sheet from the reader screen, or the settings
+    /// and bookmark menus (presented as their own controllers too).
+    private var isCovered: Bool {
+        var root: UIViewController = self
+        while let parent = root.parent { root = parent }
+        return root.presentedViewController != nil
+    }
 
     // MARK: Children
 

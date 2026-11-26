@@ -282,6 +282,21 @@ final class ReaderStripController: UIViewController,
         trackCurrentPage()
     }
 
+    /// A game controller's page command. The band only moves sideways, so a step and a turn are
+    /// both an edge tap, and there is nothing to scroll up or down. The zoom is the pinch's, about
+    /// the middle of the screen: closer is full height, the bigger of the two fits here.
+    func perform(_ command: ReaderGamepadCommand) {
+        switch command {
+        case .step(let forward), .turn(let forward):
+            step(forward: forward)
+        case .zoom(let closer):
+            guard closer == fitWidth else { return }   // already at that end of the ladder
+            toggleFit(at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+        default:
+            break
+        }
+    }
+
     // MARK: Widths
 
     /// Takes in newly known page shapes, and re-lays the band if any of them changes a width.

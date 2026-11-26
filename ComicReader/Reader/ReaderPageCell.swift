@@ -399,6 +399,31 @@ final class ReaderPageCell: UICollectionViewCell {
     /// arrival, including the re-fits while the images arrive, put the page at its bottom.
     private func readerTookOver() { openAtBottom = false }
 
+    /// The tap-scroll stop a double-tap zoom lands on (0 = the page's top), for the one layout
+    /// that zoom animates. Nil otherwise, so every other layout keeps its usual resting place.
+    private var zoomLandingStop: Int?
+
+    /// Which stop a double tap at `point` (in the scroll view) asks for: the share of the page it
+    /// hit, top third / middle / bottom third on a phone, top or bottom half on a tablet. The same
+    /// stops an edge tap steps between (`scrollColumn`), so the zoom lands where the reader would
+    /// have stepped to anyway, never somewhere in between.
+    private func landingStop(for point: CGPoint, in column: Int) -> Int {
+        let steps = Int(tapScrollSteps)
+        guard pageViews.indices.contains(column) else { return 0 }
+        let frame = pageViews[column].frame
+        guard frame.height > 0 else { return 0 }
+        let fraction = min(max((point.y - frame.minY) / frame.height, 0), 1)
+        return min(Int(fraction * CGFloat(steps + 1)), steps)
+    }
+
+    /// Where a layout with content `contentH` tall rests vertically: the zoom's landing stop if
+    /// one is pending, else the top.
+    private func restingY(contentH: CGFloat, in bounds: CGSize, otherwise y: CGFloat) -> CGFloat {
+        guard let stop = zoomLandingStop else { return y }
+        let maxY = max(0, contentH - bounds.height)
+        return maxY * CGFloat(stop) / tapScrollSteps
+    }
+
     // MARK: Layout
 
     override func layoutSubviews() {
@@ -437,6 +462,7 @@ final class ReaderPageCell: UICollectionViewCell {
             placeFocus(focusSizes(in: bounds, zoom: zoom),
                        focused: pageIndices.count > 1 ? column : 0, in: bounds)
         }
+        zoomLandingStop = nil     // spent on this layout; a later re-fit rests as usual
         updateLiveTextEnabled()
         tapTargetY = nil          // the scroll position was just reset by the layout
         let owns = ownsSidewaysNavigation
@@ -597,7 +623,8 @@ final class ReaderPageCell: UICollectionViewCell {
 
         scrollView.contentInset = .zero
         scrollView.contentSize = CGSize(width: contentW, height: contentH)
-        scrollView.contentOffset = CGPoint(x: (contentW - bounds.width) / 2, y: 0)
+        scrollView.contentOffset = CGPoint(x: (contentW - bounds.width) / 2,
+                                           y: restingY(contentH: contentH, in: bounds, otherwise: 0))
     }
 
     /// Focus placement for a spread: each page at fit-width(*zoom), the focused page brought to
@@ -633,7 +660,8 @@ final class ReaderPageCell: UICollectionViewCell {
         scrollView.contentSize = CGSize(width: bounds.width, height: contentH)
         // Normally the page rests at its top; a slot entered from a backward page change rests at
         // its bottom instead, so reading backward continues where reading forward would have left off.
-        scrollView.contentOffset = CGPoint(x: 0, y: openAtBottom ? max(0, contentH - bounds.height) : 0)
+        let arrival = openAtBottom ? max(0, contentH - bounds.height) : 0
+        scrollView.contentOffset = CGPoint(x: 0, y: restingY(contentH: contentH, in: bounds, otherwise: arrival))
     }
 
     /// Wrap the `count` pages just laid out in ONE shadow, sized to the union of their frames,
@@ -754,11 +782,15 @@ final class ReaderPageCell: UICollectionViewCell {
                 fit = .spread
             default:
                 let column = tappedPage(atX: gesture.location(in: self).x)
+                zoomLandingStop = landingStop(for: gesture.location(in: scrollView), in: column)
                 fit = .focus(column: column)
                 reportFocus(column: column)                  // and it makes that half current
                 delegate?.pageCell(self, didChangeFitWidthFocus: true)
             }
         } else {
+            if !isFitWidth {
+                zoomLandingStop = landingStop(for: gesture.location(in: scrollView), in: 0)
+            }
             fit = isFitWidth ? .fitHeight : .fitWidth
         }
         applyLayout(animated: true)

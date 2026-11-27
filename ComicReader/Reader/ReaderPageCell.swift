@@ -1071,12 +1071,12 @@ final class ReaderPageCell: UICollectionViewCell {
 
     // MARK: Game controller
 
-    /// A controller step, the same as an edge tap here: false when there is nothing left to
-    /// scroll that way, so the controller turns the page.
+    /// A controller step to the next or previous page: in a spread zoomed into one half that is
+    /// the facing half, entered as a page turn would; false otherwise, so the controller turns the
+    /// slot. Never scrolls up or down, that is the D-pad's up and down.
     func controllerStep(forward: Bool) -> Bool {
-        guard !images.isEmpty else { return false }
-        readerTookOver()
-        return tapScroll(forward: forward)
+        guard !images.isEmpty, let column = focusColumn else { return false }
+        return crossGutter(forward: forward, from: column)
     }
 
     /// Up or down within a page taller than the screen. Never turns the page.

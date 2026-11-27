@@ -4,7 +4,7 @@
 //
 //  Game controller input for the reader (Xbox, PlayStation, MFi and the like, through the
 //  GameController framework). It only turns presses into reader commands; what a command does
-//  is the reader's business, so a controller step is exactly an edge tap, a zoom exactly a pinch.
+//  is the reader's business: a zoom is exactly a pinch, a step is a page change.
 //
 //  Everything is discrete on purpose. The sticks act like the D-pad, one step per push, rather
 //  than scrolling freely: a free scroll would need a per-frame loop on the main thread, and the
@@ -16,7 +16,8 @@ import UIKit
 
 /// What a controller asks of the reader, in the reader's own terms.
 enum ReaderGamepadCommand: Equatable {
-    /// What an edge tap does: scroll on within the page first, then turn.
+    /// The next or previous page: the facing half of a zoomed spread, else a turn. Never a
+    /// scroll within the page, even where an edge tap would scroll first.
     case step(forward: Bool)
     /// A whole page (or spread) on or back, whatever the zoom.
     case turn(forward: Bool)

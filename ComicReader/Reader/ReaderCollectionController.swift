@@ -281,9 +281,10 @@ final class ReaderCollectionController: UIViewController,
         go(toSlot: forward ? slot + 1 : slot - 1, animated: false)
     }
 
-    /// A game controller's page command, done the way the matching touch does it: a step is an
-    /// edge tap (scroll on within the page, cross a zoomed spread's gutter, then turn), a turn
-    /// goes straight to the next slot, a zoom is one pinch rung about the page being read.
+    /// A game controller's page command: a step goes to the next page (the facing half of a
+    /// zoomed spread, else the next slot) without scrolling within the page, a turn goes straight
+    /// to the next slot, a scroll moves up or down the page, a zoom is one pinch rung about the
+    /// page being read.
     func perform(_ command: ReaderGamepadCommand) {
         let slot = paging.slot(forPage: currentPage)
         let cell = collectionView.cellForItem(at: IndexPath(item: slot, section: 0)) as? ReaderPageCell

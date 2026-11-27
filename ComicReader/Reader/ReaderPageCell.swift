@@ -416,6 +416,17 @@ final class ReaderPageCell: UICollectionViewCell {
         return min(Int(fraction * CGFloat(steps + 1)), steps)
     }
 
+    /// The tap-scroll stop the page rests on now (or is heading to), for a zoom OUT to carry over:
+    /// the wider layout then rests on the same stop of its own, so a zoom out of the bottom third
+    /// stays at the bottom instead of jumping back to the top. 0 when nothing scrolls.
+    private func currentStop() -> Int {
+        let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+        guard maxY > 1 else { return 0 }
+        let steps = tapScrollSteps
+        let y = tapTargetY ?? scrollView.contentOffset.y
+        return Int(min(max((y / (maxY / steps)).rounded(), 0), steps))
+    }
+
     /// Where a layout with content `contentH` tall rests vertically: the zoom's landing stop if
     /// one is pending, else the top.
     private func restingY(contentH: CGFloat, in bounds: CGSize, otherwise y: CGFloat) -> CGFloat {
@@ -774,6 +785,7 @@ final class ReaderPageCell: UICollectionViewCell {
             // carried fit-width look up and puts it back down (Keep Zoom Across Pages).
             switch fit {
             case .focus:
+                zoomLandingStop = currentStop()
                 fit = .spread
                 delegate?.pageCell(self, didChangeFitWidthFocus: false)
             case .spreadHeight:
@@ -788,9 +800,9 @@ final class ReaderPageCell: UICollectionViewCell {
                 delegate?.pageCell(self, didChangeFitWidthFocus: true)
             }
         } else {
-            if !isFitWidth {
-                zoomLandingStop = landingStop(for: gesture.location(in: scrollView), in: 0)
-            }
+            zoomLandingStop = isFitWidth
+                ? currentStop()
+                : landingStop(for: gesture.location(in: scrollView), in: 0)
             fit = isFitWidth ? .fitHeight : .fitWidth
         }
         applyLayout(animated: true)
@@ -1104,6 +1116,7 @@ final class ReaderPageCell: UICollectionViewCell {
         case .fitHeight where closer != fitHeightIsCloser:
             fit = .fitWidth
         case .fitWidth where closer == fitHeightIsCloser:
+            zoomLandingStop = currentStop()
             fit = .fitHeight
         case .spreadHeight where closer:
             fit = .spread
@@ -1115,6 +1128,7 @@ final class ReaderPageCell: UICollectionViewCell {
             reportFocus(column: column)
             delegate?.pageCell(self, didChangeFitWidthFocus: true)
         case .focus where !closer:
+            zoomLandingStop = currentStop()
             fit = .spread
             delegate?.pageCell(self, didChangeFitWidthFocus: false)
         default:

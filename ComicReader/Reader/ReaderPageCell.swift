@@ -140,12 +140,20 @@ final class ReaderPageCell: UICollectionViewCell {
     /// (whose own `location(in:)` isn't reliable there). Cell (`self`) coordinate space.
     private var pendingTapDownX: CGFloat?
 
-    /// Pinch-to-fit. The pinch changes which named fit the slot is in and nothing else: there is
-    /// no transform, no magnification state, and so nothing that could fight the frame-based
-    /// layout or the zero `contentInset` the size changes rely on. See the `// MARK: Pinch` section.
+    /// Pinch-to-fit. The pinch changes which named fit the slot is in and nothing else, except on
+    /// the closest rung, where it peeks with a transform that is gone again when the fingers lift,
+    /// so nothing lasting can fight the frame-based layout. See the `// MARK: Pinch` section.
     private var zoomPinch: UIPinchGestureRecognizer?
     /// One step per pinch: set the moment a pinch crosses a threshold, cleared when it begins.
     private var pinchDidStep = false
+    /// The current pinch began on the closest rung of the ladder, so spreading the fingers peeks
+    /// (see `updatePeek`) instead of stepping. Set when the pinch begins.
+    private var pinchCanPeek = false
+    /// Where the fingers' midpoint was when the peek began (contentView coordinates), or nil while
+    /// no peek is showing.
+    private var peekOrigin: CGPoint?
+    /// The scroll offset the peek began at.
+    private var peekStartOffset: CGPoint = .zero
     /// Sideways navigation on a zoomed spread half, where a swipe means "the other half" rather
     /// than "the next spread" — see `ownsSidewaysNavigation`.
     private var sidewaysPan: UIPanGestureRecognizer?
@@ -282,6 +290,10 @@ final class ReaderPageCell: UICollectionViewCell {
             liveText[i].analysis = nil   // don't carry the old page's text into the reused cell
         }
         cancelLiveTextAnalysis()
+        scrollView.layer.removeAllAnimations()
+        scrollView.transform = .identity    // never hand a peeked page to the next slot
+        scrollView.isScrollEnabled = true
+        peekOrigin = nil
         scrollView.contentInset = .zero
         scrollView.contentOffset = .zero
     }
@@ -1049,13 +1061,23 @@ final class ReaderPageCell: UICollectionViewCell {
     /// The step fires on the way through the threshold and then the rest of the pinch is ignored,
     /// so the ladder is climbed one deliberate gesture at a time rather than run up in one long
     /// spread of the fingers.
+    ///
+    /// The one exception is the closest rung, where there is nothing left to step to: there a
+    /// spread of the fingers is a PEEK (see `updatePeek`), a magnifier that lasts exactly as long
+    /// as the fingers stay down and springs back the moment they lift. It is a transform on top
+    /// of the frames, never a fit, so the layout's single source of truth stays untouched.
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         guard !images.isEmpty else { return }
         switch gesture.state {
         case .began:
             pinchDidStep = false
+            pinchCanPeek = !hasCloserFit
             stopTapScroll()
         case .changed:
+            if peekOrigin != nil || (pinchCanPeek && !pinchDidStep && gesture.scale > 1) {
+                updatePeek(gesture)
+                return
+            }
             guard !pinchDidStep else { return }
             if gesture.scale >= Self.pinchOutThreshold {
                 pinchDidStep = true
@@ -1065,7 +1087,56 @@ final class ReaderPageCell: UICollectionViewCell {
                 stepFit(closer: false, atX: gesture.location(in: self).x)
             }
         default:
-            break
+            endPeek()
+        }
+    }
+
+    /// Whether a pinch out has a rung to step to (mirrors the `closer` cases of `stepFit`).
+    private var hasCloserFit: Bool {
+        switch fit {
+        case .fitHeight:              return !fitHeightIsCloser
+        case .fitWidth:               return fitHeightIsCloser
+        case .spread, .spreadHeight:  return true
+        case .focus:                  return false
+        }
+    }
+
+    /// Magnify the slot around the fingers: the point first under them stays under them, scaled
+    /// by the pinch, and follows them as they move, across the whole page (see
+    /// `ReaderMetrics.peek`). Lifting leaves the page scrolled to where the peek was looking. The
+    /// scroll view's own pan is switched off for the duration, so two fingers can't scroll the
+    /// page and move the magnifier at once.
+    private func updatePeek(_ gesture: UIPinchGestureRecognizer) {
+        let finger = gesture.location(in: contentView)
+        if peekOrigin == nil {
+            peekOrigin = finger
+            // Off first: cancelling a drag in flight can start a deceleration, which the stop
+            // right after catches, so nothing scrolls the page under the peek.
+            scrollView.isScrollEnabled = false
+            scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+            peekStartOffset = scrollView.contentOffset
+            readerTookOver()
+            tapTargetY = nil
+        }
+        guard let origin = peekOrigin else { return }
+        let size = contentView.bounds.size
+        let maxOffset = CGPoint(x: scrollView.contentSize.width - scrollView.bounds.width,
+                                y: scrollView.contentSize.height - scrollView.bounds.height)
+        let peek = ReaderMetrics.peek(origin: origin, finger: finger, scale: gesture.scale,
+                                      startOffset: peekStartOffset, maxOffset: maxOffset, size: size)
+        scrollView.contentOffset = peek.offset
+        scrollView.transform = peek.transform
+    }
+
+    /// Fingers lifted (or the pinch was cancelled): spring the page back to its rung, on the
+    /// render server, and give the scroll view its pan back.
+    private func endPeek() {
+        guard peekOrigin != nil else { return }
+        peekOrigin = nil
+        scrollView.isScrollEnabled = true
+        UIView.animate(withDuration: settings?.fitToggleDuration ?? 0.25, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+            self.scrollView.transform = .identity
         }
     }
 
@@ -1249,6 +1320,7 @@ extension ReaderPageCell: UIGestureRecognizerDelegate {
     /// UIView already declares this @objc hook; ours also serves the recognizers' delegate.
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === sidewaysPan else { return true }
+        guard peekOrigin == nil else { return false }   // two fingers peeking are not a swipe
         guard ownsSidewaysNavigation, let pan = sidewaysPan else { return false }
         let v = pan.velocity(in: self)
         guard abs(v.x) > abs(v.y) else { return false }

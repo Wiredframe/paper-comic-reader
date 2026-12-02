@@ -133,6 +133,13 @@ final class ReaderStripController: UIViewController,
     private var needsRelayout = false
     /// A pinch switches the fit once per gesture, however far it goes on.
     private var pinchStepped = false
+    /// The current pinch began at full height, the closer fit, so spreading the fingers peeks
+    /// (see `updatePeek`) instead of switching.
+    private var pinchCanPeek = false
+    /// Where the fingers' midpoint was when the peek began (in the view), nil while no peek shows.
+    private var peekOrigin: CGPoint?
+    /// The band's scroll offset when the peek began.
+    private var peekStartOffset: CGPoint = .zero
     /// Where the band was when the current drag began: page by page, a swipe goes one stop on
     /// from here.
     private var dragStartX: CGFloat = 0
@@ -229,6 +236,9 @@ final class ReaderStripController: UIViewController,
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard !isRefitting else { return }   // the switch restores the frame when it lands
+        // A peek's transform is on: setting the frame now would fight it (and the band is the
+        // same size either side of a peek anyway).
+        guard collectionView.transform.isIdentity else { return }
         collectionView.frame = view.bounds
         let size = collectionView.bounds.size
         guard size.height > 0, pageCount > 0 else { return }
@@ -528,11 +538,20 @@ final class ReaderStripController: UIViewController,
 
     /// One step per pinch, in the direction it goes: in towards full height, out towards
     /// fit-width. Never a free scale; the band only ever rests at one of the two fits.
+    ///
+    /// Except at full height, where there is no closer fit: there spreading the fingers PEEKS, a
+    /// magnifier that lasts only while the fingers stay down and springs back when they lift.
+    /// A transform on top of the band, never a fit, like the landscape reader's peek.
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         switch gesture.state {
         case .began:
             pinchStepped = false
+            pinchCanPeek = !fitWidth && !isRefitting
         case .changed:
+            if peekOrigin != nil || (pinchCanPeek && !pinchStepped && gesture.scale > 1) {
+                updatePeek(gesture)
+                return
+            }
             guard !pinchStepped else { return }
             let smaller = gesture.scale < 1 - Self.pinchThreshold
             let bigger = gesture.scale > 1 + Self.pinchThreshold
@@ -540,8 +559,47 @@ final class ReaderStripController: UIViewController,
             pinchStepped = true
             toggleFit(at: gesture.location(in: view))
         default:
-            break
+            endPeek()
         }
+    }
+
+    /// Magnify the band around the fingers, following them as they move, across the whole band
+    /// (see `ReaderMetrics.peek`). The band's own scroll is off for the duration, so two fingers
+    /// can't move the band and the magnifier at once. Lifting leaves the band where the peek was
+    /// looking, then settles it to the nearest resting place.
+    private func updatePeek(_ gesture: UIPinchGestureRecognizer) {
+        let finger = gesture.location(in: view)
+        if peekOrigin == nil {
+            peekOrigin = finger
+            // Off first: cancelling a drag in flight can start a deceleration (and a snap), which
+            // the stop right after catches, so nothing moves the band under the peek.
+            collectionView.isScrollEnabled = false
+            collectionView.setContentOffset(collectionView.contentOffset, animated: false)
+            headingTo = nil
+            peekStartOffset = collectionView.contentOffset
+        }
+        guard let origin = peekOrigin else { return }
+        let size = view.bounds.size
+        let content = layout.collectionViewContentSize
+        let maxOffset = CGPoint(x: content.width - collectionView.bounds.width,
+                                y: content.height - collectionView.bounds.height)
+        let peek = ReaderMetrics.peek(origin: origin, finger: finger, scale: gesture.scale,
+                                      startOffset: peekStartOffset, maxOffset: maxOffset, size: size)
+        collectionView.contentOffset = peek.offset
+        collectionView.transform = peek.transform
+    }
+
+    /// Fingers lifted (or the pinch was cancelled): spring the band back, on the render server,
+    /// and give it its scroll back.
+    private func endPeek() {
+        guard peekOrigin != nil else { return }
+        peekOrigin = nil
+        collectionView.isScrollEnabled = true
+        UIView.animate(withDuration: settings.fitToggleDuration, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+            self.collectionView.transform = .identity
+        }
+        settleToRest()   // a peek can catch the band mid-glide, with a seam on screen
     }
 
     // MARK: Current page
@@ -678,7 +736,8 @@ final class ReaderStripController: UIViewController,
     /// goes, like any other scroll, and a finger landing on it simply takes over.
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        guard !isRefitting else { return }
+        // A peek beginning cancels the drag; the band stays put for it, and settles at its end.
+        guard !isRefitting, peekOrigin == nil else { return }
         let natural = targetContentOffset.pointee.x
         let rest = settings.continuousScroll
             ? restingOffset(near: natural)
@@ -691,6 +750,7 @@ final class ReaderStripController: UIViewController,
         }
         targetContentOffset.pointee = scrollView.contentOffset
         DispatchQueue.main.async {   // after UIKit has taken the stop, or it would cancel this
+            guard self.peekOrigin == nil else { return }   // a peek took over meanwhile
             self.scroll(to: rest)
         }
     }

@@ -1081,10 +1081,12 @@ final class ReaderPageCell: UICollectionViewCell {
             guard !pinchDidStep else { return }
             if gesture.scale >= Self.pinchOutThreshold {
                 pinchDidStep = true
-                stepFit(closer: true, atX: gesture.location(in: self).x)
+                stepFit(closer: true, atX: gesture.location(in: self).x,
+                        point: gesture.location(in: scrollView))
             } else if gesture.scale <= Self.pinchInThreshold {
                 pinchDidStep = true
-                stepFit(closer: false, atX: gesture.location(in: self).x)
+                stepFit(closer: false, atX: gesture.location(in: self).x,
+                        point: gesture.location(in: scrollView))
             }
         default:
             endPeek()
@@ -1164,7 +1166,7 @@ final class ReaderPageCell: UICollectionViewCell {
         stopTapScroll()
         let column = pageIndices.firstIndex(of: page) ?? 0
         let x = pageIndices.count > 1 ? bounds.width * (column == 0 ? 0.25 : 0.75) : bounds.midX
-        stepFit(closer: closer, atX: x)
+        stepFit(closer: closer, atX: x, point: nil)
     }
 
     /// Move one rung: `closer` = pinched out (more page, less of it on screen), else pinched in.
@@ -1182,19 +1184,31 @@ final class ReaderPageCell: UICollectionViewCell {
     /// the same things: the half being read becomes current, and Keep Zoom Across Pages picks the
     /// look up. At either end of a ladder the pinch does nothing at all, which is the honest
     /// answer — there is no rung to move to.
-    private func stepFit(closer: Bool, atX x: CGFloat) {
+    ///
+    /// Where the new rung rests follows the double tap: a zoom in lands on the third (half on
+    /// iPad) between the fingers (`point`, in the scroll view), a zoom out keeps the stop the
+    /// page was on. Without fingers (the controller) a zoom in keeps the current stop too.
+    private func stepFit(closer: Bool, atX x: CGFloat, point: CGPoint?) {
+        func landing(in column: Int) -> Int {
+            guard closer, let point else { return currentStop() }
+            return landingStop(for: point, in: column)
+        }
         switch fit {
         case .fitHeight where closer != fitHeightIsCloser:
+            zoomLandingStop = landing(in: 0)
             fit = .fitWidth
         case .fitWidth where closer == fitHeightIsCloser:
-            zoomLandingStop = currentStop()
+            zoomLandingStop = landing(in: 0)
             fit = .fitHeight
         case .spreadHeight where closer:
+            zoomLandingStop = landing(in: tappedPage(atX: x))
             fit = .spread
         case .spread where !closer:
+            zoomLandingStop = currentStop()
             fit = .spreadHeight
         case .spread where closer:
             let column = tappedPage(atX: x)
+            zoomLandingStop = landing(in: column)
             fit = .focus(column: column)
             reportFocus(column: column)
             delegate?.pageCell(self, didChangeFitWidthFocus: true)

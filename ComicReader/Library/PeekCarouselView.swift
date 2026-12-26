@@ -215,6 +215,13 @@ struct PeekCarouselView: View {
                 focus(on: id)
                 focusID?.wrappedValue = nil   // one-shot
             }
+            // Any action that drops the centred comic out of the deck (Remove from Recents,
+            // Reset Open Count under Popular, a delete) must move the centre to a neighbour.
+            // Otherwise `center.id` no longer resolves, the panel falls back to the FIRST comic
+            // while the deck still shows the neighbour, and the next menu action hits the wrong one.
+            .onChange(of: visibleBooks.map(\.id)) { old, new in
+                recenterIfDropped(old: old, new: new)
+            }
             .onChange(of: filterRaw) { _, _ in
                 // A focus that needed Discover to become visible lands now that the segment has
                 // switched; otherwise a plain segment change just re-centres on the first card.
@@ -317,6 +324,21 @@ struct PeekCarouselView: View {
         }
         downloads.cancel(book.id)
         Importer.delete(book, from: context)
+    }
+
+    /// The centred comic just left the deck: centre the card that took its place (the next one),
+    /// or the previous one if it was last. Picked from the OLD order among the ids still present,
+    /// so a comic that left together with it is skipped.
+    private func recenterIfDropped(old: [UUID], new: [UUID]) {
+        guard let id = center.id, !new.contains(id) else { return }
+        let remaining = Set(new)
+        guard let i = old.firstIndex(of: id) else {
+            center.id = new.first
+            return
+        }
+        let after = old[(i + 1)...].first(where: remaining.contains)
+        let before = old[..<i].last(where: remaining.contains)
+        center.id = after ?? before ?? new.first
     }
 
     /// Glide to a random comic in the current deck — the Library's shuffle button in this mode

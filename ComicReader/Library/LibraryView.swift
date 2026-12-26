@@ -74,6 +74,10 @@ struct LibraryView: View {
     /// "Only Favorites" — narrows to the comics marked with a heart. Off by default. Composes with
     /// the filter above rather than replacing it, so "downloaded favourites" is expressible.
     @AppStorage("library.onlyFavorites") private var onlyFavorites = false
+    /// "Group by Series" stacks the comics of a series in the gallery and the list. Off by default.
+    @AppStorage("library.groupBySeries") private var groupBySeries = false
+    /// The key of the series page that is open, if any (see `SeriesStack.key`).
+    @State private var openSeries: [String] = []
 
     /// Live search query, bound to the `.searchable` field. Narrows every layout through
     /// `displayedBooks`, matching on title / story title / issue number (see `ComicBook.matches`).
@@ -197,6 +201,10 @@ struct LibraryView: View {
         return result
     }
 
+    /// Whether the grid shows series stacks right now. A search always lists single comics: it is
+    /// looking for one, and a stack would hide the hit.
+    private var isGrouping: Bool { groupBySeries && viewMode != .discover && trimmedQuery.isEmpty }
+
     // MARK: Derived-list memoization
     //
     // `body` re-evaluates on every @Query republish — and every page-progress checkpoint,
@@ -218,6 +226,8 @@ struct LibraryView: View {
         hasher.combine(onlyDownloaded)
         hasher.combine(onlyFavorites)
         hasher.combine(trimmedQuery)
+        let grouping = isGrouping
+        hasher.combine(grouping)
         hasher.combine(books.count)
         let searching = !trimmedQuery.isEmpty
         for book in books {
@@ -232,6 +242,7 @@ struct LibraryView: View {
                                                 // which is deliberately left out above — because
                                                 // this one FILTERS: the cached list itself changes
                                                 // when it flips, not just a badge inside a cell.
+            if grouping { hasher.combine(book.sourceRelativePath) }   // the subfolder can name the series
             if searching {                      // matches() also reads these
                 hasher.combine(book.issueTitle)
                 hasher.combine(book.characters)
@@ -252,6 +263,8 @@ struct LibraryView: View {
         if cache.signature != signature {
             cache.signature = signature
             cache.displayed = computeDisplayedBooks()
+            (cache.items, cache.stacks) = isGrouping ? SeriesGrouping.group(cache.displayed)
+                                                     : (cache.displayed.map(LibraryItem.comic), [:])
             cache.hasSeries = books.contains { $0.series?.nonEmpty != nil }
             cache.hasFolderComics = books.contains { $0.isFolderBacked }
         }
@@ -259,7 +272,7 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $openSeries) {
             Group {
                 if books.isEmpty {
                     ScrollView { emptyState.padding(.top, 80) }
@@ -285,10 +298,11 @@ struct LibraryView: View {
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LibraryGrid(books: displayedBooks, columns: columns, listMode: viewMode == .list,
+                            LibraryGrid(items: derived.items, columns: columns, listMode: viewMode == .list,
                                         selectionMode: selectionMode, selectedIDs: selection,
                                         focusedID: focusedComicID,
                                         onToggleSelect: toggleSelection,
+                                        onOpenSeries: { openSeries = [$0.key] },
                                         onShowDetail: { detailBook = $0 },
                                         onDelete: { bookPendingDelete = $0 }) { target = ReaderTarget(book: $0) }
                                 .padding(.horizontal, LibraryGridMetrics.spacing)
@@ -310,6 +324,7 @@ struct LibraryView: View {
             // (searchText is cleared on the way in, below, so no stale query keeps filtering).
             .comicSearchable(active: viewMode != .discover, text: $searchText)
             .toolbar { toolbar }
+            .navigationDestination(for: String.self, destination: seriesPage)
             .confirmationDialog(deleteConfirmTitle,
                                 isPresented: $confirmingBatchDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { deleteSelected() }
@@ -317,22 +332,23 @@ struct LibraryView: View {
             } message: {
                 Text("This removes the selected comics and their bookmarks from your library.")
             }
-            // Single-cover delete, hoisted out of the cell (see CoverCell.onDelete) so there's
-            // one dialog per screen. Same wording the cover cell used to carry itself.
-            .confirmationDialog("Delete “\(bookPendingDelete?.displayTitle ?? "")”?",
-                                isPresented: Binding(get: { bookPendingDelete != nil },
-                                                     set: { if !$0 { bookPendingDelete = nil } }),
-                                titleVisibility: .visible, presenting: bookPendingDelete) { book in
-                Button("Delete", role: .destructive) {
-                    downloads.cancel(book.id)
-                    Importer.delete(book, from: context)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { book in
-                Text(book.isFolderBacked
-                     ? "This removes the entry and its bookmarks from your library. The file in your comic folder is left untouched."
-                     : "This removes the comic and its bookmarks from your library.")
+        }
+        // Single-cover delete, hoisted out of the cell (see CoverCell.onDelete) so there's
+        // one dialog per screen, and out of the navigation root so a series page can raise
+        // it too. Same wording the cover cell used to carry itself.
+        .confirmationDialog("Delete “\(bookPendingDelete?.displayTitle ?? "")”?",
+                            isPresented: Binding(get: { bookPendingDelete != nil },
+                                                 set: { if !$0 { bookPendingDelete = nil } }),
+                            titleVisibility: .visible, presenting: bookPendingDelete) { book in
+            Button("Delete", role: .destructive) {
+                downloads.cancel(book.id)
+                Importer.delete(book, from: context)
             }
+            Button("Cancel", role: .cancel) {}
+        } message: { book in
+            Text(book.isFolderBacked
+                 ? "This removes the entry and its bookmarks from your library. The file in your comic folder is left untouched."
+                 : "This removes the comic and its bookmarks from your library.")
         }
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: ComicUTType.all,
@@ -383,6 +399,10 @@ struct LibraryView: View {
         .onChange(of: viewModeRaw) { _, raw in
             if LibraryViewMode.from(raw) == .discover { exitSelection(); searchText = "" }
         }
+        // The last comic of an open series was deleted, or a filter dropped it: nothing left to show.
+        .onChange(of: openSeries.last.map { derived.stacks[$0] == nil }) { _, isGone in
+            if isGone == true { openSeries = [] }
+        }
         // A selection only ever covers comics on screen. When a search or filter hides some, they
         // drop out of it, so the count in the title and the delete dialog never includes a comic
         // the reader can't see.
@@ -417,6 +437,21 @@ struct LibraryView: View {
         }
     }
     #endif
+
+    /// One series on its own page, in issue order and in the layout the library is in.
+    @ViewBuilder private func seriesPage(_ key: String) -> some View {
+        let stack = derived.stacks[key]
+        ScrollView {
+            LibraryGrid(items: (stack?.books ?? []).map(LibraryItem.comic),
+                        columns: columns, listMode: viewMode == .list,
+                        onShowDetail: { detailBook = $0 },
+                        onDelete: { bookPendingDelete = $0 }) { target = ReaderTarget(book: $0) }
+                .padding(.horizontal, LibraryGridMetrics.spacing)
+                .padding(.top, 8)
+        }
+        .navigationTitle(stack?.name ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+    }
 
     /// Shuffling means "show me something else", never "open something": the carousel glides to a
     /// random comic, and the grid / list scrolls one into view and highlights it (see focusRandom)
@@ -507,6 +542,12 @@ struct LibraryView: View {
                     Toggle(isOn: $onlyFavorites) {
                         Label("Only Favorites", systemImage: "heart")
                     }
+                    // A carousel shows single comics, so there is nothing to stack there.
+                    if viewMode != .discover {
+                        Toggle(isOn: $groupBySeries) {
+                            Label("Group by Series", systemImage: "square.stack")
+                        }
+                    }
                     Divider()
                     Picker("View", selection: $viewModeRaw) {
                         Label("Gallery", systemImage: "square.grid.2x2").tag(LibraryViewMode.gallery.rawValue)
@@ -595,16 +636,19 @@ struct LibraryView: View {
         selection.removeAll()
     }
 
-    private func toggleSelection(_ book: ComicBook) {
-        if selection.contains(book.id) { selection.remove(book.id) }
-        else { selection.insert(book.id) }
+    /// One comic, or all of a series stack: a stack that is only partly selected fills up first.
+    private func toggleSelection(_ books: [ComicBook]) {
+        let ids = Set(books.map(\.id))
+        if ids.isSubset(of: selection) { selection.subtract(ids) } else { selection.formUnion(ids) }
     }
 
     /// Shuffle in the grid / list: highlight a comic and ask the scroll view to centre it, then
     /// clear the highlight after a moment. Never opens the reader (see the shuffle button).
     private func focusRandom(_ book: ComicBook) {
+        // Inside a stack it is the stack that lights up; it goes by its first comic's id.
+        let slot = derived.items.first { $0.books.contains { $0.id == book.id } }?.id ?? book.id
         focusClearTask?.cancel()
-        withAnimation(.easeInOut(duration: 0.3)) { focusedComicID = book.id }
+        withAnimation(.easeInOut(duration: 0.3)) { focusedComicID = slot }
         focusScrollTick += 1
         focusClearTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.6))
@@ -638,6 +682,7 @@ struct LibraryView: View {
         guard importProgress == nil else { return }
         let urls = fileOpener.consumeURLs()
         guard !urls.isEmpty else { return }
+        openSeries = []   // the comic shows up in the library itself
         runImport(urls, from: .external)
     }
 
@@ -796,6 +841,9 @@ private struct ImportProgressOverlay: View {
 private final class LibraryDerived {
     var signature: Int?
     var displayed: [ComicBook] = []
+    /// `displayed` as the grid shows it: one item per comic, or stacks when grouped by series.
+    var items: [LibraryItem] = []
+    var stacks: [String: SeriesStack] = [:]
     var hasSeries = false
     var hasFolderComics = false
 }

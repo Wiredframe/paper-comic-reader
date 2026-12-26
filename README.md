@@ -83,6 +83,7 @@ ComicReader/
 - **Library** is a [SwiftData](https://developer.apple.com/xcode/swiftdata/) store; archives, covers and bookmark thumbnails are files on disk (see `Storage`).
 - **Metadata** is the archive's `ComicInfo.xml` (the ComicRack schema every tagger writes), parsed once at import by `ComicInfoParser` onto the `ComicBook` — no view ever touches XML. Comics imported before a tagging run are read on the next launch (`Importer.backfillMetadata`), which is what `metadataScanned` is for. Every view then names a comic through `displayTitle` / `displaySubtitle` ("Topolino 1900" / its lead story, falling back to the file name), and `ComicMetadataSection` renders the full picture — inline under the Discover carousel's bookmarks, and inside `ComicDetailView`'s sheet for the grid and the list.
   ComicInfo has no field for an issue's *contents*, so taggers write the index into `<Summary>` as free text; the parser lifts it back out into `ComicStory` rows, and falls back to showing the raw summary when the format doesn't match.
+- **Group by Series** (library menu, off by default) stacks the comics of a series in the gallery and the list. The series is the one in `ComicInfo.xml`, else the file name's ("Asterix 05"), else the subfolder of the library folder. It follows from each comic alone and nothing is stored (see `SeriesGrouping`).
 
 ### The reader
 

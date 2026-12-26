@@ -45,7 +45,9 @@ struct CoverCell: View {
                             .stroke(Color.accentColor, lineWidth: 3)
                             .opacity(isHighlighted ? 1 : 0)
                     )
-                    .overlay(alignment: .topTrailing) { selectionBadge }
+                    .overlay(alignment: .topTrailing) {
+                        if selectionMode { SelectionBadge(isSelected: isSelected) }
+                    }
                     // Cast the shadow from the cover's rounded-rect PATH, not the decoded image's
                     // alpha channel: an alpha-derived `.shadow` forces an offscreen pass per cell
                     // on every scroll frame (the reader page avoids the same trap with an explicit
@@ -105,22 +107,24 @@ struct CoverCell: View {
         }
     }
 
-    /// The corner check shown in selection mode — filled accent when picked, a hollow ring
-    /// otherwise (standard iOS multi-select affordance).
-    @ViewBuilder private var selectionBadge: some View {
-        if selectionMode {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .font(.title2)
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, Color.accentColor)
-                .shadow(color: .black.opacity(0.4), radius: 2)
-                .padding(8)
-                .accessibilityHidden(true)   // state is announced via the cell's .isSelected trait
-        }
-    }
-
     private var menu: some View {
         ComicContextMenu(book: book, onOpen: onOpen, onShowDetail: onShowDetail, onDelete: onDelete)
+    }
+}
+
+/// The corner check a cover shows in selection mode: filled accent when picked, a hollow ring
+/// otherwise (standard iOS multi-select affordance).
+struct SelectionBadge: View {
+    let isSelected: Bool
+
+    var body: some View {
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            .font(.title2)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, Color.accentColor)
+            .shadow(color: .black.opacity(0.4), radius: 2)
+            .padding(8)
+            .accessibilityHidden(true)   // state is announced via the cell's .isSelected trait
     }
 }
 

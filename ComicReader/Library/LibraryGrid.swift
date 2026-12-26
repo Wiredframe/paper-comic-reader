@@ -11,7 +11,8 @@ import SwiftData
 import UIKit
 
 struct LibraryGrid: View {
-    let books: [ComicBook]
+    /// Comics, and stacks of them when the library is grouped by series.
+    let items: [LibraryItem]
     var columns: Int = 2
     var listMode: Bool = false
     // Multi-select: when on, a tap toggles selection (via onToggleSelect) rather than
@@ -21,7 +22,9 @@ struct LibraryGrid: View {
     /// The comic to visually highlight after a shuffle "focus" (scrolled to by the caller);
     /// nil when nothing is highlighted.
     var focusedID: UUID? = nil
-    var onToggleSelect: (ComicBook) -> Void = { _ in }
+    /// Called with one comic, or with every comic of a tapped series stack.
+    var onToggleSelect: ([ComicBook]) -> Void = { _ in }
+    var onOpenSeries: (SeriesStack) -> Void = { _ in }
     /// Asks the caller to show the comic's details. Both layouts offer it from the context
     /// menu; the caller owns the sheet, so there's one of it per screen rather than one per
     /// cell — the same way `onOpen` hands the reader up.
@@ -34,32 +37,60 @@ struct LibraryGrid: View {
     var body: some View {
         if listMode {
             LazyVStack(spacing: 0) {
-                ForEach(books) { book in
-                    LibraryRow(book: book, selectionMode: selectionMode,
-                               isSelected: selectedIDs.contains(book.id),
-                               isHighlighted: book.id == focusedID,
-                               onShowDetail: { onShowDetail(book) },
-                               onDelete: onDelete) { tap(book) }
-                        .id(book.id)
+                ForEach(items) { item in
+                    Group {
+                        switch item {
+                        case .comic(let book):
+                            LibraryRow(book: book, selectionMode: selectionMode,
+                                       isSelected: isSelected(item),
+                                       isHighlighted: item.id == focusedID,
+                                       onShowDetail: { onShowDetail(book) },
+                                       onDelete: onDelete) { tap(item) }
+                        case .series(let stack):
+                            SeriesRow(stack: stack, selectionMode: selectionMode,
+                                      isSelected: isSelected(item),
+                                      isHighlighted: item.id == focusedID) { tap(item) }
+                        }
+                    }
+                    .id(item.id)
                     Divider().padding(.leading, 76)
                 }
             }
         } else {
             LazyVGrid(columns: gridColumns, spacing: LibraryGridMetrics.spacing) {
-                ForEach(books) { book in
-                    CoverCell(book: book, selectionMode: selectionMode,
-                              isSelected: selectedIDs.contains(book.id),
-                              isHighlighted: book.id == focusedID, maxPixel: coverMaxPixel,
-                              onShowDetail: { onShowDetail(book) },
-                              onDelete: onDelete) { tap(book) }
-                        .id(book.id)
+                ForEach(items) { item in
+                    Group {
+                        switch item {
+                        case .comic(let book):
+                            CoverCell(book: book, selectionMode: selectionMode,
+                                      isSelected: isSelected(item),
+                                      isHighlighted: item.id == focusedID, maxPixel: coverMaxPixel,
+                                      onShowDetail: { onShowDetail(book) },
+                                      onDelete: onDelete) { tap(item) }
+                        case .series(let stack):
+                            SeriesCell(stack: stack, selectionMode: selectionMode,
+                                       isSelected: isSelected(item),
+                                       isHighlighted: item.id == focusedID,
+                                       maxPixel: coverMaxPixel) { tap(item) }
+                        }
+                    }
+                    .id(item.id)
                 }
             }
         }
     }
 
-    private func tap(_ book: ComicBook) {
-        if selectionMode { onToggleSelect(book) } else { onOpen(book) }
+    /// A stack counts as selected once all of its comics are.
+    private func isSelected(_ item: LibraryItem) -> Bool {
+        selectionMode && item.books.allSatisfy { selectedIDs.contains($0.id) }
+    }
+
+    private func tap(_ item: LibraryItem) {
+        guard !selectionMode else { return onToggleSelect(item.books) }
+        switch item {
+        case .comic(let book):   onOpen(book)
+        case .series(let stack): onOpenSeries(stack)
+        }
     }
 
     private var gridColumns: [GridItem] {
